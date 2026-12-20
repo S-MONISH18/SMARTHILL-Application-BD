@@ -19,6 +19,11 @@ const BASE_URL = API_HOSTS.local;
 // the same host without hardcoding 10.0.2.2 or localhost separately.
 export { BASE_URL };
 
+// Silent background wake-up ping (helps wake sleeping Render free-tier services on app open)
+export const warmUpServices = () => {
+  fetch(`${BASE_URL}/test?wake=1`).catch(() => {});
+};
+
 //////////////////////////////////////////////////////
 // 🔥 COMMON REQUEST
 //////////////////////////////////////////////////////

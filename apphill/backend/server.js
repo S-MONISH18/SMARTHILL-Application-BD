@@ -101,6 +101,12 @@ app.use((req, res, next) => {
 // 🔥 HEALTH & DB STATUS ROUTE
 //////////////////////////////////////////////////////
 app.get('/test', (req, res) => {
+  // When app opens (?wake=1), also nudge the ML service awake in the background
+  // without blocking the response or keeping ML awake during Render health checks.
+  if (req.query.wake === '1') {
+    fetch(`${ML_SERVICE_URL}/health`).catch(() => {});
+  }
+
   res.json({
     status: 'SERVER OK',
     database: isDBConnected() ? 'MongoDB Atlas (Connected)' : 'In-Memory Fallback (Active)',

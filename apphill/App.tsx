@@ -1,10 +1,11 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { StatusBar, View, StyleSheet } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider } from './src/context/AuthContext';
 import RootNavigator from './src/navigation/RootNavigator';
 import SplashLoadingScreen from './src/components/SplashLoadingScreen';
+import { warmUpServices } from './src/services/apiService';
 
 import { enableScreens } from 'react-native-screens';
 enableScreens(true);
@@ -12,6 +13,10 @@ enableScreens(true);
 export default function App() {
   const [showSplash, setShowSplash] = useState(true);
   const handleSplashFinish = useCallback(() => setShowSplash(false), []);
+
+  useEffect(() => {
+    warmUpServices();
+  }, []);
 
   return (
     <SafeAreaProvider>
