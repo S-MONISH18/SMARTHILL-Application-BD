@@ -8,12 +8,12 @@ const API_HOSTS = {
   emulator: 'http://10.0.2.2:3000',
   local: 'http://localhost:3000',
   lan: 'http://10.11.73.65:3000', // CHANGE THIS to your PC IP if not using adb reverse
-  production: 'https://smarthill-backend.onrender.com', // Replace with your deployed Render URL
+  production: 'https://smarthill-backend.onrender.com',
 };
 
 // Set this to the correct host for your current run.
-// Local dev (adb reverse): API_HOSTS.local | Deployed on Render: API_HOSTS.production
-const BASE_URL = API_HOSTS.local;
+// Deployed on Render: API_HOSTS.production | Local dev (adb reverse): API_HOSTS.local
+const BASE_URL = API_HOSTS.production;
 
 // ✅ Export BASE_URL so other screens (e.g. CropPredictionScreen) can reuse
 // the same host without hardcoding 10.0.2.2 or localhost separately.
