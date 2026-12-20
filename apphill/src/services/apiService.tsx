@@ -8,10 +8,11 @@ const API_HOSTS = {
   emulator: 'http://10.0.2.2:3000',
   local: 'http://localhost:3000',
   lan: 'http://10.11.73.65:3000', // CHANGE THIS to your PC IP if not using adb reverse
+  production: 'https://smarthill-backend.onrender.com', // Replace with your deployed Render URL
 };
 
-// Set this to the correct host for your current dev run.
-// For your current setup (physical device + adb reverse): use 'local'.
+// Set this to the correct host for your current run.
+// Local dev (adb reverse): API_HOSTS.local | Deployed on Render: API_HOSTS.production
 const BASE_URL = API_HOSTS.local;
 
 // ✅ Export BASE_URL so other screens (e.g. CropPredictionScreen) can reuse
@@ -21,7 +22,7 @@ export { BASE_URL };
 //////////////////////////////////////////////////////
 // 🔥 COMMON REQUEST
 //////////////////////////////////////////////////////
-const request = async (endpoint, method = 'GET', body = null, timeoutMs = 30000) => {
+const request = async (endpoint, method = 'GET', body = null, timeoutMs = 65000) => {
   try {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);

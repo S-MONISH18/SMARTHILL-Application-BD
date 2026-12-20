@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: smarthill-ml
+    runtime: python
+    plan: free
+    rootDir: ml_service
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn app:app --bind 0.0.0.0:$PORT --workers 1 --timeout 120
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+
+  - type: web
+    name: smarthill-backend
+    runtime: node
+    plan: free
+    rootDir: apphill/backend
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /test
+    envVars:
+      - key: NODE_VERSION
+        value: 20.18.0
+      - key: MONGODB_URI
+        sync: false
+      - key: ML_SERVICE_URL
+        sync: false # Set to https://<your-ml-service>.onrender.com after deploy
+      - key: ML_TIMEOUT_MS
+        value: "65000"
+      - key: ADMIN_SECRET
+        generateValue: true

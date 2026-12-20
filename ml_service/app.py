@@ -1,45 +1,72 @@
 """
 🌱 SmartHill Crop Prediction API
-Flask service that loads the best trained ML model and serves predictions.
+Flask service that loads the trained ML models into memory and serves predictions.
 Endpoint: POST /predict
-Body:    { N, P, K, temperature, humidity, ph, rainfall }
+Body:    { N, P, K, temperature, humidity, ph }
 """
 
-from flask import Flask, request, jsonify
-from flask_cors import CORS
-import joblib
-import numpy as np
 import os
 import sys
+import joblib
+import numpy as np
+import pandas as pd
+from flask import Flask, jsonify, request
+from flask_cors import CORS
 
 app = Flask(__name__)
 CORS(app)
 
 # ============================================================
-# LOAD MODELS
+# LOAD & CACHE MODELS IN MEMORY
 # ============================================================
 BASE = os.path.dirname(os.path.abspath(__file__))
+DEFAULT_FEATURES = ['N', 'P', 'K', 'temperature', 'humidity', 'ph']
+MODEL_FILES = {
+    'RandomForest': 'randomforest_model.pkl',
+    'ExtraTrees':   'extratrees_model.pkl',
+    'XGBoost':      'xgboost_model.pkl',
+}
+
 
 def load_artifacts():
     model_path = os.path.join(BASE, 'best_model.pkl')
-    le_path    = os.path.join(BASE, 'label_encoder.pkl')
-    meta_path  = os.path.join(BASE, 'model_meta.pkl')
+    le_path = os.path.join(BASE, 'label_encoder.pkl')
+    meta_path = os.path.join(BASE, 'model_meta.pkl')
 
-    if not os.path.exists(model_path):
-        print("❌ best_model.pkl not found! Run: python train_model.py", file=sys.stderr)
-        return None, None, None
+    if not all(os.path.exists(p) for p in (model_path, le_path, meta_path)):
+        print("❌ Model artifacts missing! Run: python train_model.py", file=sys.stderr)
+        return None, None, None, DEFAULT_FEATURES, {}
 
-    model = joblib.load(model_path)
-    le    = joblib.load(le_path)
-    meta  = joblib.load(meta_path)
-    print(f"✅ Model loaded: {meta['name']}  (accuracy: {meta['accuracy']*100:.2f}%)")
-    return model, le, meta
+    best = joblib.load(model_path)
+    label_enc = joblib.load(le_path)
+    metadata = joblib.load(meta_path)
+    features = list(metadata.get('features', DEFAULT_FEATURES))
 
-model, le, meta = load_artifacts()
+    # Cache all individual models once at startup to avoid disk I/O per request
+    cached = {}
+    for name, fname in MODEL_FILES.items():
+        if name == metadata.get('name'):
+            cached[name] = best
+            continue
+        fpath = os.path.join(BASE, fname)
+        if os.path.exists(fpath):
+            cached[name] = joblib.load(fpath)
+
+    print(
+        f"✅ Model loaded: {metadata['name']} "
+        f"(accuracy: {metadata['accuracy']*100:.2f}%, features: {features})"
+    )
+    print(f"📦 Cached models in memory: {', '.join(cached.keys())}")
+    return best, label_enc, metadata, features, cached
+
+
+model, le, meta, FEATURES, cached_models = load_artifacts()
+CROP_CLASSES = le.classes_ if le is not None else []
 
 # ============================================================
 # CROP INFO MAP  (emoji + tips returned to the app)
 # ============================================================
+DEFAULT_CROP_INFO = {'emoji': '🌱', 'season': 'N/A', 'tip': ''}
 CROP_INFO = {
     'rice':        {'emoji': '🌾', 'season': 'Kharif',  'tip': 'Needs flooded fields and high humidity.'},
     'maize':       {'emoji': '🌽', 'season': 'Kharif',  'tip': 'Grows best with moderate rain and warm weather.'},
@@ -73,6 +100,27 @@ CROP_INFO = {
     'yam':         {'emoji': '🍠', 'season': 'Annual',  'tip': 'Tropical tuber, needs rich organic soil.'},
 }
 
+
+# ============================================================
+# SHARED INPUT PARSER
+# ============================================================
+def parse_features(data):
+    """Validate JSON payload and return a single-row DataFrame matching training columns."""
+    if not isinstance(data, dict):
+        return None, (jsonify({'success': False, 'error': 'Invalid JSON payload'}), 400)
+
+    missing = [f for f in FEATURES if f not in data or data[f] == '' or data[f] is None]
+    if missing:
+        return None, (jsonify({'success': False, 'error': f"Missing fields: {', '.join(missing)}"}), 400)
+
+    try:
+        values = {f: [float(data[f])] for f in FEATURES}
+    except (ValueError, TypeError) as e:
+        return None, (jsonify({'success': False, 'error': f"Invalid numeric value: {e}"}), 400)
+
+    return pd.DataFrame(values, columns=FEATURES), None
+
+
 # ============================================================
 # ROUTES
 # ============================================================
@@ -82,106 +130,73 @@ def health():
         return jsonify({'status': 'error', 'message': 'Model not loaded. Run train_model.py first.'}), 500
     return jsonify({
         'status': 'ok',
-        'model':  meta['name'],
+        'model': meta['name'],
         'accuracy': f"{meta['accuracy']*100:.2f}%",
-        'crops': list(le.classes_),
+        'features': FEATURES,
+        'cached_models': list(cached_models.keys()),
+        'crops': list(CROP_CLASSES),
     })
+
 
 @app.route('/predict', methods=['POST'])
 def predict():
     if model is None:
         return jsonify({'success': False, 'error': 'Model not loaded. Run train_model.py first.'}), 500
 
-    data = request.get_json(force=True)
-    print(f"📥 Prediction request: {data}")
+    data = request.get_json(silent=True)
+    features_df, err_resp = parse_features(data)
+    if err_resp is not None:
+        return err_resp
 
-    # Validate and parse inputs
-    required = ['N', 'P', 'K', 'temperature', 'humidity', 'ph', 'rainfall']
-    missing = [f for f in required if f not in data or data[f] == '' or data[f] is None]
-    if missing:
-        return jsonify({'success': False, 'error': f"Missing fields: {', '.join(missing)}"}), 400
+    pred_proba = model.predict_proba(features_df)[0]
+    top3_idx = np.argsort(pred_proba)[::-1][:3]
+    best_idx = int(top3_idx[0])
 
-    try:
-        features = np.array([[
-            float(data['N']),
-            float(data['P']),
-            float(data['K']),
-            float(data['temperature']),
-            float(data['humidity']),
-            float(data['ph']),
-            float(data['rainfall']),
-        ]])
-    except (ValueError, TypeError) as e:
-        return jsonify({'success': False, 'error': f"Invalid numeric value: {e}"}), 400
+    crop_name = str(CROP_CLASSES[best_idx])
+    confidence = round(float(pred_proba[best_idx]) * 100, 2)
+    info = CROP_INFO.get(crop_name, DEFAULT_CROP_INFO)
 
-    # Predict
-    pred_idx   = model.predict(features)[0]
-    pred_proba = model.predict_proba(features)[0]
-    confidence = float(round(max(pred_proba) * 100, 2))
-
-    crop_name = le.inverse_transform([pred_idx])[0]
-    info      = CROP_INFO.get(crop_name, {'emoji': '🌱', 'season': 'N/A', 'tip': ''})
-
-    # Top 3 alternatives
-    top3_idx   = np.argsort(pred_proba)[::-1][:3]
     alternatives = [
-        {'crop': le.inverse_transform([i])[0], 'confidence': round(pred_proba[i] * 100, 1)}
+        {'crop': str(CROP_CLASSES[i]), 'confidence': round(float(pred_proba[i]) * 100, 1)}
         for i in top3_idx
     ]
 
-    response = {
-        'success':      True,
-        'crop':         crop_name,
-        'emoji':        info['emoji'],
-        'season':       info['season'],
-        'tip':          info['tip'],
-        'confidence':   confidence,
-        'model_used':   meta['name'],
+    return jsonify({
+        'success': True,
+        'crop': crop_name,
+        'emoji': info['emoji'],
+        'season': info['season'],
+        'tip': info['tip'],
+        'confidence': confidence,
+        'model_used': meta['name'],
         'alternatives': alternatives,
-    }
-
-    print(f"✅ Prediction: {crop_name}  ({confidence}%)")
-    return jsonify(response)
+    })
 
 
 @app.route('/predict-all-models', methods=['POST'])
 def predict_all():
-    """Compare predictions across all three models."""
-    data = request.get_json(force=True)
-    required = ['N', 'P', 'K', 'temperature', 'humidity', 'ph', 'rainfall']
-    missing = [f for f in required if f not in data]
-    if missing:
-        return jsonify({'success': False, 'error': f"Missing: {', '.join(missing)}"}), 400
+    """Compare predictions across all cached models without reloading from disk."""
+    if not cached_models:
+        return jsonify({'success': False, 'error': 'Models not loaded. Run train_model.py first.'}), 500
 
-    try:
-        features = np.array([[
-            float(data['N']), float(data['P']), float(data['K']),
-            float(data['temperature']), float(data['humidity']),
-            float(data['ph']), float(data['rainfall']),
-        ]])
-    except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 400
+    data = request.get_json(silent=True)
+    features_df, err_resp = parse_features(data)
+    if err_resp is not None:
+        return err_resp
 
     results = {}
-    model_files = {
-        'RandomForest': 'randomforest_model.pkl',
-        'ExtraTrees':   'extratrees_model.pkl',
-        'XGBoost':      'xgboost_model.pkl',
-    }
-    for name, fname in model_files.items():
-        fpath = os.path.join(BASE, fname)
-        if os.path.exists(fpath):
-            m = joblib.load(fpath)
-            idx  = m.predict(features)[0]
-            prob = m.predict_proba(features)[0]
-            results[name] = {
-                'crop':       le.inverse_transform([idx])[0],
-                'confidence': round(float(max(prob)) * 100, 2),
-            }
+    for name, m in cached_models.items():
+        proba = m.predict_proba(features_df)[0]
+        idx = int(np.argmax(proba))
+        results[name] = {
+            'crop': str(CROP_CLASSES[idx]),
+            'confidence': round(float(proba[idx]) * 100, 2),
+        }
 
     return jsonify({'success': True, 'results': results})
 
 
 if __name__ == '__main__':
-    print("🚀 SmartHill ML Service starting on http://0.0.0.0:5001")
-    app.run(host='0.0.0.0', port=5001, debug=False)
+    port = int(os.environ.get('PORT', 5001))
+    print(f"🚀 SmartHill ML Service starting on http://0.0.0.0:{port}")
+    app.run(host='0.0.0.0', port=port, debug=False)

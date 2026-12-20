@@ -20,16 +20,17 @@ import PrimaryButton from '../../components/PrimaryButton';
 
 import { BASE_URL as API_BASE } from '../../services/apiService';
 
-// ─── Field config ─────────────────────────────────────────
+// ─── Field config (6 inputs — matches trained ML model) ───
 const FIELDS = [
-  { key: 'N',           label: 'Nitrogen (N)',        icon: '🧪', unit: 'mg/kg', placeholder: 'e.g. 90',    keyboardType: 'numeric' },
-  { key: 'P',           label: 'Phosphorus (P)',       icon: '⚗️',  unit: 'mg/kg', placeholder: 'e.g. 42',    keyboardType: 'numeric' },
-  { key: 'K',           label: 'Potassium (K)',        icon: '🔬', unit: 'mg/kg', placeholder: 'e.g. 43',    keyboardType: 'numeric' },
-  { key: 'temperature', label: 'Temperature',         icon: '🌡️',  unit: '°C',    placeholder: 'e.g. 24.5',  keyboardType: 'decimal-pad' },
-  { key: 'humidity',    label: 'Humidity',             icon: '💧', unit: '%',     placeholder: 'e.g. 82.0',  keyboardType: 'decimal-pad' },
-  { key: 'ph',          label: 'Soil pH',              icon: '🧬', unit: '0–14',  placeholder: 'e.g. 6.5',   keyboardType: 'decimal-pad' },
-  { key: 'rainfall',    label: 'Rainfall',             icon: '🌧️',  unit: 'mm',    placeholder: 'e.g. 202.9', keyboardType: 'decimal-pad' },
+  { key: 'N',           label: 'Nitrogen (N)',   icon: '🧪', unit: 'mg/kg', placeholder: 'e.g. 90',   keyboardType: 'numeric',     desc: 'Ratio of Nitrogen in soil (mg/kg)' },
+  { key: 'P',           label: 'Phosphorus (P)', icon: '⚗️',  unit: 'mg/kg', placeholder: 'e.g. 42',   keyboardType: 'numeric',     desc: 'Ratio of Phosphorus in soil (mg/kg)' },
+  { key: 'K',           label: 'Potassium (K)',  icon: '🔬', unit: 'mg/kg', placeholder: 'e.g. 43',   keyboardType: 'numeric',     desc: 'Ratio of Potassium in soil (mg/kg)' },
+  { key: 'temperature', label: 'Temperature',    icon: '🌡️',  unit: '°C',    placeholder: 'e.g. 24.5', keyboardType: 'decimal-pad', desc: 'Avg temperature of the region (°C)' },
+  { key: 'humidity',    label: 'Humidity',       icon: '💧', unit: '%',     placeholder: 'e.g. 82.0', keyboardType: 'decimal-pad', desc: 'Relative humidity in the air (%)' },
+  { key: 'ph',          label: 'Soil pH',        icon: '🧬', unit: '0–14',  placeholder: 'e.g. 6.5',  keyboardType: 'decimal-pad', desc: 'pH value of soil (0 = acid, 14 = alkaline)' },
 ];
+
+const EMPTY_VALUES = FIELDS.reduce((acc, f) => ({ ...acc, [f.key]: '' }), {});
 
 // Crop emoji helper
 const CROP_EMOJIS = {
@@ -93,9 +94,7 @@ export default function CropPredictionScreen() {
   const scrollViewRef = useRef(null);
 
   // form state
-  const [values, setValues] = useState({
-    N: '', P: '', K: '', temperature: '', humidity: '', ph: '', rainfall: '',
-  });
+  const [values, setValues] = useState(EMPTY_VALUES);
   const [loading, setLoading]   = useState(false);
   const [result,  setResult]    = useState(null);
   const [error,   setError]     = useState(null);
@@ -125,29 +124,43 @@ export default function CropPredictionScreen() {
       return;
     }
 
-    // range hints
-    if (parseFloat(values.ph) < 0 || parseFloat(values.ph) > 14) {
+    // numeric validation & build payload from FIELDS
+    const body: Record<string, number> = {};
+    for (const f of FIELDS) {
+      const num = Number(values[f.key]);
+      if (!Number.isFinite(num)) {
+        Alert.alert('Invalid Value', `Please enter a valid number for ${f.label}.`);
+        return;
+      }
+      body[f.key] = num;
+    }
+
+    // range checks
+    if (body.ph < 0 || body.ph > 14) {
       Alert.alert('Invalid pH', 'Soil pH must be between 0 and 14.');
+      return;
+    }
+    if (body.humidity < 0 || body.humidity > 100) {
+      Alert.alert('Invalid Humidity', 'Humidity must be between 0% and 100%.');
       return;
     }
 
     setLoading(true);
     try {
-      const body = {};
-      FIELDS.forEach(f => { body[f.key] = values[f.key]; });
-
       const resp = await fetch(`${API_BASE}/predict-crop`, {
         method:  'POST',
         headers: { 'Content-Type': 'application/json' },
         body:    JSON.stringify(body),
       });
 
-      if (!resp.ok) throw new Error(`Server error ${resp.status}`);
+      const json = await resp.json().catch(() => null);
+      if (!resp.ok) {
+        setError(json?.error || `Server error ${resp.status}`);
+        return;
+      }
 
-      const json = await resp.json();
-
-      if (!json.success) {
-        setError(json.error || 'Prediction failed');
+      if (!json?.success) {
+        setError(json?.error || 'Prediction failed');
       } else {
         setResult(json);
         animateResult();
@@ -165,7 +178,7 @@ export default function CropPredictionScreen() {
   };
 
   const handleReset = () => {
-    setValues({ N: '', P: '', K: '', temperature: '', humidity: '', ph: '', rainfall: '' });
+    setValues(EMPTY_VALUES);
     setResult(null);
     setError(null);
   };
@@ -354,17 +367,9 @@ export default function CropPredictionScreen() {
         {/* ── FIELD REFERENCE ─────────────────────── */}
         <AppCard style={styles.refCard}>
           <Text style={[typography.h4, styles.refTitle]}>📋 Field Reference</Text>
-          {[
-            { name: 'N – Nitrogen',    desc: 'Ratio of Nitrogen in soil (mg/kg)' },
-            { name: 'P – Phosphorus',  desc: 'Ratio of Phosphorus in soil (mg/kg)' },
-            { name: 'K – Potassium',   desc: 'Ratio of Potassium in soil (mg/kg)' },
-            { name: 'Temperature',     desc: 'Avg temperature of the region (°C)' },
-            { name: 'Humidity',        desc: 'Relative humidity in the air (%)' },
-            { name: 'Soil pH',         desc: 'pH value of soil (0 = acid, 14 = alkaline)' },
-            { name: 'Rainfall',        desc: 'Average annual rainfall (mm)' },
-          ].map((item, i) => (
-            <View key={i} style={styles.refRow}>
-              <Text style={styles.refName}>{item.name}</Text>
+          {FIELDS.map((item) => (
+            <View key={item.key} style={styles.refRow}>
+              <Text style={styles.refName}>{item.label}</Text>
               <Text style={[typography.caption, styles.refDesc]}>{item.desc}</Text>
             </View>
           ))}

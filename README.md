@@ -61,7 +61,7 @@ Built as a cross-platform mobile application powered by **React Native (Fabric /
 
 ### 🌾 1. Farmer
 * **IoT Farm Telemetry:** Live tracking of multi-node soil temperature, pH levels, NPK nutrient balance, and moisture directly from field sensors.
-* **AI Crop Recommendation:** Real-time crop suggestions (confidence %, alternative crops, cultivation tips) based on Nitrogen, Phosphorus, Potassium, Temperature, Humidity, pH, and Rainfall.
+* **AI Crop Recommendation:** Real-time crop suggestions (confidence %, alternative crops, cultivation tips) based on Nitrogen, Phosphorus, Potassium, Temperature, Humidity, and Soil pH.
 * **Harvest Marketplace:** List harvested crops, fruits, and vegetables for direct sale to customers.
 * **Tractor Rental:** Browse nearby tractors, view hourly rates, and submit rental booking requests.
 
@@ -209,10 +209,10 @@ npm run android
 
 ## 🤖 Machine Learning Microservice
 
-The crop prediction microservice evaluates seven soil and environmental parameters:
+The crop prediction microservice evaluates six soil and environmental parameters:
 
-* **Inputs:** `Nitrogen (N)`, `Phosphorus (P)`, `Potassium (K)`, `Temperature (°C)`, `Humidity (%)`, `Soil pH`, and `Rainfall (mm)`.
-* **Model:** Pre-trained Random Forest Classifier (`model_random_forest.pkl`).
+* **Inputs:** `Nitrogen (N)`, `Phosphorus (P)`, `Potassium (K)`, `Temperature (°C)`, `Humidity (%)`, and `Soil pH`.
+* **Model:** Pre-trained Random Forest Classifier (`best_model.pkl`, selected via 5-fold CV across RandomForest, ExtraTrees, and XGBoost).
 * **Supported Crops:** Rice, Maize, Chickpea, Kidneybeans, Pigeonpeas, Mungbean, Blackgram, Lentil, Pomegranate, Banana, Mango, Grapes, Watermelon, Muskmelon, Apple, Orange, Papaya, Coconut, Cotton, Jute, Coffee.
 * **Response:** Predicted crop, confidence score, primary season (Kharif / Rabi / Zaid), cultivation tips, and alternative crop candidates.
 

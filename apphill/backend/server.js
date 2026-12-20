@@ -6,7 +6,6 @@ console.log("🔥 SERVER STARTING...");
 
 const express = require('express');
 const cors = require('cors');
-const http = require('http');
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const rateLimit = require('express-rate-limit');
@@ -28,6 +27,10 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 const ML_SERVICE_HOST = process.env.ML_SERVICE_HOST || '127.0.0.1';
 const ML_SERVICE_PORT = parseInt(process.env.ML_SERVICE_PORT || '5001', 10);
+const ML_SERVICE_URL = (
+  process.env.ML_SERVICE_URL || `http://${ML_SERVICE_HOST}:${ML_SERVICE_PORT}`
+).replace(/\/+$/, '');
+const ML_TIMEOUT_MS = parseInt(process.env.ML_TIMEOUT_MS || '65000', 10);
 const ADMIN_SECRET = process.env.ADMIN_SECRET || 'smarthill_admin_secret_2026';
 
 // Connect to MongoDB Atlas (if URI provided)
@@ -872,13 +875,13 @@ app.get('/notifications/:userId', async (req, res) => {
 //////////////////////////////////////////////////////
 // 🌱 CROP PREDICTION: Proxy to Python ML Service
 //////////////////////////////////////////////////////
-app.post('/predict-crop', (req, res) => {
+app.post('/predict-crop', async (req, res) => {
   const body = req.body || {};
   console.log('🌾 CROP PREDICTION REQUEST:', body);
 
-  const required = ['N', 'P', 'K', 'temperature', 'humidity', 'ph', 'rainfall'];
+  const required = ['N', 'P', 'K', 'temperature', 'humidity', 'ph'];
   const missing = required.filter(
-    (f) => body[f] === undefined || body[f] === null || body[f] === ''
+    (f) => body[f] === undefined || body[f] === null || String(body[f]).trim() === ''
   );
 
   if (missing.length > 0) {
@@ -888,53 +891,51 @@ app.post('/predict-crop', (req, res) => {
     });
   }
 
-  const payload = JSON.stringify({
-    N: parseFloat(body.N),
-    P: parseFloat(body.P),
-    K: parseFloat(body.K),
-    temperature: parseFloat(body.temperature),
-    humidity: parseFloat(body.humidity),
-    ph: parseFloat(body.ph),
-    rainfall: parseFloat(body.rainfall),
-  });
+  const parsedInput = {};
+  for (const field of required) {
+    const num = Number(body[field]);
+    if (!Number.isFinite(num)) {
+      return res.status(400).json({
+        success: false,
+        error: `Invalid numeric value for ${field}`,
+      });
+    }
+    parsedInput[field] = num;
+  }
 
-  const options = {
-    hostname: ML_SERVICE_HOST,
-    port: ML_SERVICE_PORT,
-    path: '/predict',
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Content-Length': Buffer.byteLength(payload),
-    },
-  };
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), ML_TIMEOUT_MS);
 
-  const mlReq = http.request(options, (mlRes) => {
-    let data = '';
-    mlRes.on('data', (chunk) => {
-      data += chunk;
+  try {
+    const mlRes = await fetch(`${ML_SERVICE_URL}/predict`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(parsedInput),
+      signal: controller.signal,
     });
-    mlRes.on('end', () => {
-      try {
-        const parsed = JSON.parse(data);
-        console.log('✅ ML Service response received');
-        res.json(parsed);
-      } catch (e) {
-        res.status(502).json({ success: false, error: 'Invalid response from ML service' });
-      }
-    });
-  });
 
-  mlReq.on('error', (err) => {
+    const parsed = await mlRes.json().catch(() => null);
+    if (!parsed) {
+      return res.status(502).json({ success: false, error: 'Invalid response from ML service' });
+    }
+
+    console.log('✅ ML Service response received');
+    return res.status(mlRes.status).json(parsed);
+  } catch (err) {
     console.error('🔥 ML SERVICE ERROR:', err.message);
-    res.status(503).json({
+    if (err.name === 'AbortError') {
+      return res.status(504).json({
+        success: false,
+        error: 'ML service timed out. If hosted on a free tier, it may be waking up—please retry.',
+      });
+    }
+    return res.status(503).json({
       success: false,
-      error: 'ML service is currently unavailable. Ensure Python service is running on port 5001.',
+      error: `ML service is currently unavailable at ${ML_SERVICE_URL}.`,
     });
-  });
-
-  mlReq.write(payload);
-  mlReq.end();
+  } finally {
+    clearTimeout(timeout);
+  }
 });
 
 //////////////////////////////////////////////////////
