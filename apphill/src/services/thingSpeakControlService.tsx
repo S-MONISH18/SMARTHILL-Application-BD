@@ -8,6 +8,7 @@ const LOCK_TIME = 15; // 15 seconds lock after update
 
 /**
  * Field mapping for ThingSpeak:
+ * field1 = Auto Mode (1 = ON, 0 = OFF)
  * field2 = Fertilizer
  * field3 = Motor
  * field4 = Valve 1
@@ -54,18 +55,27 @@ export const fetchThingSpeakStatus = async () => {
  * @param {number} fertilizer - 1 for ON, 0 for OFF
  * @param {number} valve1 - 1 for ON, 0 for OFF
  * @param {number} valve2 - 1 for ON, 0 for OFF
+ * @param {number} [autoMode] - Optional: 1 for Auto ON, 0 for Auto OFF (field1)
  * @returns {Promise<boolean>} Success status
  */
-export const updateThingSpeakFields = async (motor, fertilizer, valve1, valve2) => {
+export const updateThingSpeakFields = async (
+  motor,
+  fertilizer,
+  valve1,
+  valve2,
+  autoMode = undefined
+) => {
   try {
     console.log('📤 Updating ThingSpeak with:', {
+      autoMode,
       motor,
       fertilizer,
       valve1,
       valve2,
     });
 
-    const url = `${WRITE_API}&field3=${motor}&field2=${fertilizer}&field4=${valve1}&field5=${valve2}`;
+    const autoParam = autoMode !== undefined ? `&field1=${autoMode}` : '';
+    const url = `${WRITE_API}${autoParam}&field3=${motor}&field2=${fertilizer}&field4=${valve1}&field5=${valve2}`;
     
     const controller = new AbortController();
     const tid = setTimeout(() => controller.abort(), 10000);

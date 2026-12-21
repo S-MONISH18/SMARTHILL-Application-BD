@@ -49,6 +49,8 @@ const getMoistureMeta = (level: number | null) => {
 export default function FarmerDashboardScreen() {
   const navigation = useNavigation<any>();
   const [areaSize, setAreaSize] = React.useState('2.5');
+  const [nodeCount, setNodeCount] = useState(0);
+  const [nodeInput, setNodeInput] = useState('0');
   const [isOfflineMode, setIsOfflineMode] = useState(false);
 
   // ThingSpeak device states
@@ -68,6 +70,7 @@ export default function FarmerDashboardScreen() {
   });
   const [autoStatusMsg, setAutoStatusMsg] = useState('Manual mode active — you control motor & valves directly.');
   const [autoChecking, setAutoChecking] = useState(false);
+  const [autoToggleLoading, setAutoToggleLoading] = useState(false);
 
   // Refs to keep interval callbacks fresh without recreating timers
   const deviceStatusRef = useRef({
@@ -77,6 +80,7 @@ export default function FarmerDashboardScreen() {
     valve2: false,
   });
   const isLockedRef = useRef(false);
+  const isAutoModeRef = useRef(false);
   const autoBusyRef = useRef(false);
 
   useEffect(() => {
@@ -92,9 +96,23 @@ export default function FarmerDashboardScreen() {
     isLockedRef.current = isLocked;
   }, [isLocked]);
 
-  const nodeCount = 0;
+  useEffect(() => {
+    isAutoModeRef.current = isAutoMode;
+  }, [isAutoMode]);
+
   const motorCount = 2;
   const valveCount = 2;
+
+  const handleUpdateNodes = () => {
+    const parsed = parseInt(nodeInput.trim(), 10);
+    if (Number.isNaN(parsed) || parsed < 0) {
+      Alert.alert('Invalid Number', 'Please enter a valid number of nodes (0 or more).');
+      return;
+    }
+    setNodeCount(parsed);
+    setNodeInput(String(parsed));
+    Alert.alert('Updated', `Number of nodes updated to ${parsed}.`);
+  };
 
   // Fetch ThingSpeak status on mount
   useEffect(() => {
@@ -193,12 +211,13 @@ export default function FarmerDashboardScreen() {
         return;
       }
 
-      // Update ThingSpeak preserving fertilizer state untouched
+      // Update ThingSpeak preserving fertilizer and auto mode (field1) state
       await updateThingSpeakFields(
         targetMotor ? 1 : 0,
         current.fertilizer ? 1 : 0,
         targetValve1 ? 1 : 0,
-        targetValve2 ? 1 : 0
+        targetValve2 ? 1 : 0,
+        isAutoModeRef.current ? 1 : 0
       );
 
       setMotorStatus(targetMotor);
@@ -242,12 +261,43 @@ export default function FarmerDashboardScreen() {
     return () => clearInterval(interval);
   }, [isAutoMode, runAutoControl]);
 
-  const handleModeToggle = (nextAuto: boolean) => {
-    setIsAutoMode(nextAuto);
-    if (nextAuto) {
-      setAutoStatusMsg('Automatic mode enabled — checking soil moisture…');
-    } else {
-      setAutoStatusMsg('Manual mode active — you control motor & valves directly.');
+  const handleModeToggle = async (nextAuto: boolean) => {
+    if (autoToggleLoading) return;
+
+    if (isLocked) {
+      Alert.alert('Locked', `Please wait ${lockTimer} seconds before next action`);
+      return;
+    }
+
+    const current = deviceStatusRef.current;
+
+    try {
+      setAutoToggleLoading(true);
+      await updateThingSpeakFields(
+        current.motor ? 1 : 0,
+        current.fertilizer ? 1 : 0,
+        current.valve1 ? 1 : 0,
+        current.valve2 ? 1 : 0,
+        nextAuto ? 1 : 0
+      );
+
+      isAutoModeRef.current = nextAuto;
+      isLockedRef.current = true;
+      setIsLocked(true);
+      setLockTimer(LOCK_TIME_SECONDS);
+      setIsAutoMode(nextAuto);
+
+      if (nextAuto) {
+        setAutoStatusMsg('Automatic mode enabled — checking soil moisture…');
+      } else {
+        setAutoStatusMsg('Manual mode active — you control motor & valves directly.');
+      }
+      console.log(`✅ Auto mode (field1) set to ${nextAuto ? 1 : 0}`);
+    } catch (err: any) {
+      console.error('❌ Failed to update auto mode:', err);
+      Alert.alert('Error', `Failed to update auto mode: ${err?.message || 'update failed'}`);
+    } finally {
+      setAutoToggleLoading(false);
     }
   };
 
@@ -282,7 +332,8 @@ export default function FarmerDashboardScreen() {
         nextStatus.motor ? 1 : 0,
         nextStatus.fertilizer ? 1 : 0,
         nextStatus.valve1 ? 1 : 0,
-        nextStatus.valve2 ? 1 : 0
+        nextStatus.valve2 ? 1 : 0,
+        isAutoModeRef.current ? 1 : 0
       );
 
       switch (device) {
@@ -319,6 +370,26 @@ export default function FarmerDashboardScreen() {
 
     return unsubscribe;
   }, []);
+
+  const renderControlButtonContent = (
+    isLoading: boolean,
+    isCooldownTarget: boolean,
+    label: string,
+    textStyle: any
+  ) => {
+    if (isLoading) {
+      return <ActivityIndicator color={colors.surface} size="small" />;
+    }
+    if (isCooldownTarget) {
+      return (
+        <View style={styles.cooldownButtonContent}>
+          <ActivityIndicator color={colors.surface} size="small" />
+          <Text style={[typography.buttonSmall, textStyle]}>{lockTimer}s</Text>
+        </View>
+      );
+    }
+    return <Text style={[typography.buttonSmall, textStyle]}>{label}</Text>;
+  };
 
   return (
     <SafeAreaView style={styles.safeContainer} edges={['top', 'bottom']}>
@@ -384,6 +455,18 @@ export default function FarmerDashboardScreen() {
           <PrimaryButton title="Update Area" onPress={() => {}} />
         </AppCard>
 
+        <AppCard style={styles.areaCard}>
+          <InputField
+            label="Number of Nodes"
+            placeholder="Enter number of nodes"
+            value={nodeInput}
+            onChangeText={setNodeInput}
+            keyboardType="number-pad"
+            icon={<Text style={styles.inputIcon}>📡</Text>}
+          />
+          <PrimaryButton title="Update Nodes" onPress={handleUpdateNodes} />
+        </AppCard>
+
         <View style={styles.welcomeBanner}>
           <Text style={[typography.h3, styles.welcomeTitle]}>🌱 Welcome back!</Text>
           <Text style={[typography.body, styles.welcomeText]}>
@@ -422,6 +505,7 @@ export default function FarmerDashboardScreen() {
               <Switch
                 value={isAutoMode}
                 onValueChange={handleModeToggle}
+                disabled={autoToggleLoading}
                 trackColor={{ false: colors.border, true: colors.primaryLight }}
                 thumbColor={isAutoMode ? colors.primary : '#f4f3f4'}
               />
@@ -506,12 +590,11 @@ export default function FarmerDashboardScreen() {
                 onPress={() => handleSetDevice('motor', true)}
                 disabled={loadingDevices.motor || isLocked || isAutoMode}
               >
-                {loadingDevices.motor ? (
-                  <ActivityIndicator color={colors.surface} size="small" />
-                ) : (
-                  <Text style={[typography.buttonSmall, styles.controlButtonTextOn]}>
-                    Turn ON
-                  </Text>
+                {renderControlButtonContent(
+                  !!loadingDevices.motor,
+                  isLocked && !isAutoMode && !motorStatus,
+                  'Turn ON',
+                  styles.controlButtonTextOn
                 )}
               </TouchableOpacity>
               <TouchableOpacity
@@ -523,12 +606,11 @@ export default function FarmerDashboardScreen() {
                 onPress={() => handleSetDevice('motor', false)}
                 disabled={loadingDevices.motor || isLocked || isAutoMode}
               >
-                {loadingDevices.motor ? (
-                  <ActivityIndicator color={colors.surface} size="small" />
-                ) : (
-                  <Text style={[typography.buttonSmall, styles.controlButtonTextOff]}>
-                    Turn OFF
-                  </Text>
+                {renderControlButtonContent(
+                  !!loadingDevices.motor,
+                  isLocked && !isAutoMode && motorStatus,
+                  'Turn OFF',
+                  styles.controlButtonTextOff
                 )}
               </TouchableOpacity>
             </View>
@@ -553,12 +635,11 @@ export default function FarmerDashboardScreen() {
                 onPress={() => handleSetDevice('fertilizer', true)}
                 disabled={loadingDevices.fertilizer || isLocked}
               >
-                {loadingDevices.fertilizer ? (
-                  <ActivityIndicator color={colors.surface} size="small" />
-                ) : (
-                  <Text style={[typography.buttonSmall, styles.controlButtonTextOn]}>
-                    Turn ON
-                  </Text>
+                {renderControlButtonContent(
+                  !!loadingDevices.fertilizer,
+                  isLocked && !fertilizerStatus,
+                  'Turn ON',
+                  styles.controlButtonTextOn
                 )}
               </TouchableOpacity>
               <TouchableOpacity
@@ -566,12 +647,11 @@ export default function FarmerDashboardScreen() {
                 onPress={() => handleSetDevice('fertilizer', false)}
                 disabled={loadingDevices.fertilizer || isLocked}
               >
-                {loadingDevices.fertilizer ? (
-                  <ActivityIndicator color={colors.surface} size="small" />
-                ) : (
-                  <Text style={[typography.buttonSmall, styles.controlButtonTextOff]}>
-                    Turn OFF
-                  </Text>
+                {renderControlButtonContent(
+                  !!loadingDevices.fertilizer,
+                  isLocked && fertilizerStatus,
+                  'Turn OFF',
+                  styles.controlButtonTextOff
                 )}
               </TouchableOpacity>
             </View>
@@ -604,12 +684,11 @@ export default function FarmerDashboardScreen() {
                 onPress={() => handleSetDevice('valve1', true)}
                 disabled={loadingDevices.valve1 || isLocked || isAutoMode}
               >
-                {loadingDevices.valve1 ? (
-                  <ActivityIndicator color={colors.surface} size="small" />
-                ) : (
-                  <Text style={[typography.buttonSmall, styles.controlButtonTextOn]}>
-                    Turn ON
-                  </Text>
+                {renderControlButtonContent(
+                  !!loadingDevices.valve1,
+                  isLocked && !isAutoMode && !valve1Status,
+                  'Turn ON',
+                  styles.controlButtonTextOn
                 )}
               </TouchableOpacity>
               <TouchableOpacity
@@ -621,12 +700,11 @@ export default function FarmerDashboardScreen() {
                 onPress={() => handleSetDevice('valve1', false)}
                 disabled={loadingDevices.valve1 || isLocked || isAutoMode}
               >
-                {loadingDevices.valve1 ? (
-                  <ActivityIndicator color={colors.surface} size="small" />
-                ) : (
-                  <Text style={[typography.buttonSmall, styles.controlButtonTextOff]}>
-                    Turn OFF
-                  </Text>
+                {renderControlButtonContent(
+                  !!loadingDevices.valve1,
+                  isLocked && !isAutoMode && valve1Status,
+                  'Turn OFF',
+                  styles.controlButtonTextOff
                 )}
               </TouchableOpacity>
             </View>
@@ -659,12 +737,11 @@ export default function FarmerDashboardScreen() {
                 onPress={() => handleSetDevice('valve2', true)}
                 disabled={loadingDevices.valve2 || isLocked || isAutoMode}
               >
-                {loadingDevices.valve2 ? (
-                  <ActivityIndicator color={colors.surface} size="small" />
-                ) : (
-                  <Text style={[typography.buttonSmall, styles.controlButtonTextOn]}>
-                    Turn ON
-                  </Text>
+                {renderControlButtonContent(
+                  !!loadingDevices.valve2,
+                  isLocked && !isAutoMode && !valve2Status,
+                  'Turn ON',
+                  styles.controlButtonTextOn
                 )}
               </TouchableOpacity>
               <TouchableOpacity
@@ -676,12 +753,11 @@ export default function FarmerDashboardScreen() {
                 onPress={() => handleSetDevice('valve2', false)}
                 disabled={loadingDevices.valve2 || isLocked || isAutoMode}
               >
-                {loadingDevices.valve2 ? (
-                  <ActivityIndicator color={colors.surface} size="small" />
-                ) : (
-                  <Text style={[typography.buttonSmall, styles.controlButtonTextOff]}>
-                    Turn OFF
-                  </Text>
+                {renderControlButtonContent(
+                  !!loadingDevices.valve2,
+                  isLocked && !isAutoMode && valve2Status,
+                  'Turn OFF',
+                  styles.controlButtonTextOff
                 )}
               </TouchableOpacity>
             </View>
@@ -1055,6 +1131,11 @@ const styles = StyleSheet.create({
   },
   controlButtonTextOff: {
     color: colors.surface,
+  },
+  cooldownButtonContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
   },
   lockWarning: {
     backgroundColor: '#FEF08A',
